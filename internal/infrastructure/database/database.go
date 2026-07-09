@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
+	"net/url"
 	"strconv"
 	"strings"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/newapp/backend/internal/config"
 )
@@ -29,16 +31,28 @@ func New(cfg *config.Config) (*DB, error) {
 	switch driver {
 	case "postgres":
 		driverName = "pgx"
-		dsn = fmt.Sprintf(
-			"postgres://%s:%s@%s:%s/%s?sslmode=%s",
-			cfg.Database.User, cfg.Database.Password, cfg.Database.Host, cfg.Database.Port, cfg.Database.Name, cfg.Database.SSLMode,
-		)
+		// DSN dibangun via net/url agar user/password ber-karakter khusus
+		// (@ / % # :) ter-escape dengan benar, bukan merusak URL.
+		u := url.URL{
+			Scheme:   "postgres",
+			User:     url.UserPassword(cfg.Database.User, cfg.Database.Password),
+			Host:     net.JoinHostPort(cfg.Database.Host, cfg.Database.Port),
+			Path:     "/" + cfg.Database.Name,
+			RawQuery: url.Values{"sslmode": {cfg.Database.SSLMode}}.Encode(),
+		}
+		dsn = u.String()
 	case "mysql":
 		driverName = "mysql"
-		dsn = fmt.Sprintf(
-			"%s:%s@tcp(%s:%s)/%s?parseTime=true",
-			cfg.Database.User, cfg.Database.Password, cfg.Database.Host, cfg.Database.Port, cfg.Database.Name,
-		)
+		// DSN dirakit lewat mysql.Config.FormatDSN agar kredensial ber-karakter
+		// khusus ter-escape sesuai aturan driver.
+		mc := mysql.NewConfig()
+		mc.User = cfg.Database.User
+		mc.Passwd = cfg.Database.Password
+		mc.Net = "tcp"
+		mc.Addr = net.JoinHostPort(cfg.Database.Host, cfg.Database.Port)
+		mc.DBName = cfg.Database.Name
+		mc.ParseTime = true
+		dsn = mc.FormatDSN()
 	default:
 		return nil, fmt.Errorf("unsupported DB_DRIVER %q (gunakan \"postgres\" atau \"mysql\")", cfg.Database.Driver)
 	}

@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/newapp/backend/internal/config"
 )
@@ -28,10 +30,16 @@ var dialects = map[string]dialect{
 		driverName:  "pgx",
 		placeholder: "$1",
 		dsn: func(cfg *config.Config) string {
-			return fmt.Sprintf(
-				"postgres://%s:%s@%s:%s/%s?sslmode=%s",
-				cfg.Database.User, cfg.Database.Password, cfg.Database.Host, cfg.Database.Port, cfg.Database.Name, cfg.Database.SSLMode,
-			)
+			// DSN dibangun via net/url agar user/password ber-karakter khusus
+			// (@ / % # :) ter-escape dengan benar, bukan merusak URL.
+			u := url.URL{
+				Scheme:   "postgres",
+				User:     url.UserPassword(cfg.Database.User, cfg.Database.Password),
+				Host:     net.JoinHostPort(cfg.Database.Host, cfg.Database.Port),
+				Path:     "/" + cfg.Database.Name,
+				RawQuery: url.Values{"sslmode": {cfg.Database.SSLMode}}.Encode(),
+			}
+			return u.String()
 		},
 		migrationsTableDDL: `
 			CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -43,12 +51,19 @@ var dialects = map[string]dialect{
 		driverName:  "mysql",
 		placeholder: "?",
 		dsn: func(cfg *config.Config) string {
-			// multiStatements=true agar satu file .sql berisi banyak statement bisa
-			// dieksekusi sekaligus; parseTime=true agar kolom DATETIME ter-scan rapi.
-			return fmt.Sprintf(
-				"%s:%s@tcp(%s:%s)/%s?parseTime=true&multiStatements=true",
-				cfg.Database.User, cfg.Database.Password, cfg.Database.Host, cfg.Database.Port, cfg.Database.Name,
-			)
+			// DSN dirakit lewat mysql.Config.FormatDSN agar kredensial ber-karakter
+			// khusus ter-escape sesuai aturan driver. MultiStatements=true agar satu
+			// file .sql berisi banyak statement bisa dieksekusi sekaligus;
+			// ParseTime=true agar kolom DATETIME ter-scan rapi.
+			mc := mysql.NewConfig()
+			mc.User = cfg.Database.User
+			mc.Passwd = cfg.Database.Password
+			mc.Net = "tcp"
+			mc.Addr = net.JoinHostPort(cfg.Database.Host, cfg.Database.Port)
+			mc.DBName = cfg.Database.Name
+			mc.ParseTime = true
+			mc.MultiStatements = true
+			return mc.FormatDSN()
 		},
 		migrationsTableDDL: `
 			CREATE TABLE IF NOT EXISTS schema_migrations (
