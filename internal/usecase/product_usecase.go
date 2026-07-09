@@ -1,0 +1,146 @@
+package usecase
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/newapp/backend/internal/domain/product"
+)
+
+// productListCacheKey menyimpan hasil List product pertama (halaman awal) di
+// Redis selama TTL singkat untuk mengurangi beban DB pada endpoint publik.
+const productListCacheKey = "product:list:first"
+const productListCacheTTL = 60 * time.Second
+
+type ProductUsecase struct {
+	productRepo product.Repository
+	cache       Cache // opsional: bisa nil bila Redis tidak tersedia
+}
+
+func NewProductUsecase(productRepo product.Repository, cache Cache) *ProductUsecase {
+	return &ProductUsecase{productRepo: productRepo, cache: cache}
+}
+
+type CreateProductInput struct {
+	OwnerID string
+	Name    string
+	Price   int64
+	Stock   int
+}
+
+func (u *ProductUsecase) Create(ctx context.Context, in CreateProductInput) (*product.Product, error) {
+	if in.Price < 0 {
+		return nil, errors.New("harga tidak boleh negatif")
+	}
+	if in.Stock < 0 {
+		return nil, errors.New("stok tidak boleh negatif")
+	}
+
+	p := &product.Product{
+		ID:      uuid.NewString(),
+		OwnerID: in.OwnerID,
+		Name:    in.Name,
+		Price:   in.Price,
+		Stock:   in.Stock,
+	}
+	if err := u.productRepo.Create(ctx, p); err != nil {
+		return nil, err
+	}
+	u.invalidateListCache(ctx)
+	return p, nil
+}
+
+type UpdateProductInput struct {
+	Name  string
+	Price int64
+	Stock int
+}
+
+// Update memperbarui product; hanya pemilik yang boleh mengubah.
+func (u *ProductUsecase) Update(ctx context.Context, id, requesterID string, in UpdateProductInput) (*product.Product, error) {
+	existing, err := u.productRepo.FindByID(ctx, id)
+	if err != nil {
+		return nil, errors.New("product tidak ditemukan")
+	}
+	if existing.OwnerID != requesterID {
+		return nil, errors.New("hanya pemilik yang dapat mengubah product")
+	}
+	if in.Price < 0 || in.Stock < 0 {
+		return nil, errors.New("harga/stok tidak boleh negatif")
+	}
+
+	existing.Name = in.Name
+	existing.Price = in.Price
+	existing.Stock = in.Stock
+	if err := u.productRepo.Update(ctx, existing); err != nil {
+		return nil, err
+	}
+	u.invalidateListCache(ctx)
+	return existing, nil
+}
+
+func (u *ProductUsecase) Delete(ctx context.Context, id, requesterID string) error {
+	existing, err := u.productRepo.FindByID(ctx, id)
+	if err != nil {
+		return errors.New("product tidak ditemukan")
+	}
+	if existing.OwnerID != requesterID {
+		return errors.New("hanya pemilik yang dapat menghapus product")
+	}
+	if err := u.productRepo.Delete(ctx, id); err != nil {
+		return err
+	}
+	u.invalidateListCache(ctx)
+	return nil
+}
+
+func (u *ProductUsecase) GetByID(ctx context.Context, id string) (*product.Product, error) {
+	return u.productRepo.FindByID(ctx, id)
+}
+
+// List mengembalikan daftar product beserta total. Halaman pertama dilayani
+// dari cache bila tersedia.
+func (u *ProductUsecase) List(ctx context.Context, limit, offset int) ([]*product.Product, int, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
+	useCache := u.cache != nil && offset == 0
+	if useCache {
+		if cached, err := u.cache.Get(ctx, productListCacheKey); err == nil && cached != "" {
+			var products []*product.Product
+			if json.Unmarshal([]byte(cached), &products) == nil {
+				total, _ := u.productRepo.Count(ctx)
+				return products, total, nil
+			}
+		}
+	}
+
+	products, err := u.productRepo.List(ctx, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	total, err := u.productRepo.Count(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	if useCache {
+		if raw, err := json.Marshal(products); err == nil {
+			_ = u.cache.Set(ctx, productListCacheKey, string(raw), productListCacheTTL)
+		}
+	}
+	return products, total, nil
+}
+
+func (u *ProductUsecase) invalidateListCache(ctx context.Context) {
+	if u.cache != nil {
+		_ = u.cache.Delete(ctx, productListCacheKey)
+	}
+}
