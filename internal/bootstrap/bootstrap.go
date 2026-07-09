@@ -23,19 +23,12 @@ import (
 	"github.com/newapp/backend/internal/usecase"
 )
 
-// App membungkus seluruh dependency aplikasi yang sudah ter-wiring: konfigurasi,
-// connection pool database, dan instance Fiber siap dijalankan. Menyimpannya
-// dalam satu struct memudahkan pengujian dan proses shutdown yang rapi.
 type App struct {
 	Cfg     *config.Config
 	Fiber   *fiber.App
 	closers []func()
 }
 
-// New menyiapkan seluruh layer aplikasi (infrastructure → repository → usecase →
-// handler → HTTP) dan mengembalikannya sebagai App yang siap dijalankan.
-// Inilah kode yang sebelumnya menumpuk di main(); dipindah ke sini agar main
-// tetap tipis dan wiring mudah diuji.
 func New() (*App, error) {
 	cfg := config.Load()
 	setupLogger(cfg)
@@ -49,7 +42,6 @@ func New() (*App, error) {
 	}
 	app.addCloser(func() { _ = db.Close() })
 
-	// Redis opsional: tanpa Redis, cache dimatikan (API tetap jalan).
 	var kvCache usecase.Cache
 	redisClient, err := cache.NewRedisClient(cfg)
 	if err != nil {
@@ -59,24 +51,20 @@ func New() (*App, error) {
 		kvCache = redisRepo.NewCacheRepository(redisClient)
 	}
 
-	// --- Repository (implementasi konkret dari domain interface) ---
 	userRepo := postgres.NewUserRepository(db)
 	productRepo := postgres.NewProductRepository(db)
 
-	// --- Usecase (business logic) ---
 	userUsecase := usecase.NewUserUsecase(userRepo, usecase.UserUsecaseConfig{
 		JWTSecret: cfg.JWT.Secret,
 		AccessTTL: time.Duration(cfg.JWT.AccessMinutes) * time.Minute,
 	})
 	productUsecase := usecase.NewProductUsecase(productRepo, kvCache)
 
-	// --- Handler (HTTP delivery) ---
 	handlers := &httpDelivery.Handlers{
 		User:    handler.NewUserHandler(userUsecase),
 		Product: handler.NewProductHandler(productUsecase),
 	}
 
-	// --- Fiber App ---
 	app.Fiber = buildFiber(cfg, handlers)
 	return app, nil
 }
@@ -120,7 +108,6 @@ func (a *App) addCloser(fn func()) {
 	a.closers = append(a.closers, fn)
 }
 
-// Close melepas seluruh resource (DB pool, Redis, dll) dalam urutan terbalik.
 func (a *App) Close() {
 	for i := len(a.closers) - 1; i >= 0; i-- {
 		a.closers[i]()
