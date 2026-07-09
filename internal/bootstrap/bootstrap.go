@@ -16,8 +16,12 @@ import (
 	httpDelivery "github.com/newapp/backend/internal/delivery/http"
 	"github.com/newapp/backend/internal/delivery/http/handler"
 	"github.com/newapp/backend/internal/delivery/http/middleware"
+	"github.com/newapp/backend/internal/domain/product"
 	"github.com/newapp/backend/internal/infrastructure/cache"
+	chConn "github.com/newapp/backend/internal/infrastructure/clickhouse"
 	"github.com/newapp/backend/internal/infrastructure/database"
+	chRepo "github.com/newapp/backend/internal/repository/clickhouse"
+	fallbackRepo "github.com/newapp/backend/internal/repository/fallback"
 	"github.com/newapp/backend/internal/repository/postgres"
 	redisRepo "github.com/newapp/backend/internal/repository/redis"
 	"github.com/newapp/backend/internal/usecase"
@@ -54,11 +58,22 @@ func New() (*App, error) {
 	userRepo := postgres.NewUserRepository(db)
 	productRepo := postgres.NewProductRepository(db)
 
+	var productReader product.Reader = productRepo
+	if cfg.ClickHouse.Enabled() {
+		chConn, err := chConn.New(cfg)
+		if err != nil {
+			slog.Warn("clickhouse tidak tersedia saat startup — baca product pakai SQL", "error", err)
+		} else {
+			app.addCloser(func() { _ = chConn.Close() })
+			productReader = fallbackRepo.NewProductReader(chRepo.NewProductReader(chConn), productRepo)
+		}
+	}
+
 	userUsecase := usecase.NewUserUsecase(userRepo, usecase.UserUsecaseConfig{
 		JWTSecret: cfg.JWT.Secret,
 		AccessTTL: time.Duration(cfg.JWT.AccessMinutes) * time.Minute,
 	})
-	productUsecase := usecase.NewProductUsecase(productRepo, kvCache)
+	productUsecase := usecase.NewProductUsecase(productReader, productRepo, kvCache)
 
 	handlers := &httpDelivery.Handlers{
 		User:    handler.NewUserHandler(userUsecase),

@@ -10,11 +10,12 @@ import (
 // Config menampung seluruh konfigurasi aplikasi yang dibaca dari environment,
 // dikelompokkan per domain (App, Database, Redis, JWT, CORS).
 type Config struct {
-	App      AppConfig
-	Database DatabaseConfig
-	Redis    RedisConfig
-	JWT      JWTConfig
-	CORS     CORSConfig
+	App        AppConfig
+	Database   DatabaseConfig
+	ClickHouse ClickHouseConfig
+	Redis      RedisConfig
+	JWT        JWTConfig
+	CORS       CORSConfig
 }
 
 // AppConfig konfigurasi umum aplikasi.
@@ -33,6 +34,19 @@ type DatabaseConfig struct {
 	Name     string
 	SSLMode  string
 }
+
+// ClickHouseConfig konfigurasi koneksi ClickHouse (dipakai sebagai read store).
+// Kosongkan CH_HOST untuk menonaktifkan — baca akan jatuh balik ke SQL.
+type ClickHouseConfig struct {
+	Host     string
+	Port     string
+	User     string
+	Password string
+	Name     string
+}
+
+// Enabled true bila host ClickHouse dikonfigurasi.
+func (c ClickHouseConfig) Enabled() bool { return c.Host != "" }
 
 // RedisConfig konfigurasi koneksi Redis.
 type RedisConfig struct {
@@ -74,6 +88,13 @@ func Load() *Config {
 			Password: getEnv("DB_PASSWORD", ""),
 			Name:     getEnv("DB_NAME", "app_db"),
 			SSLMode:  getEnv("DB_SSLMODE", "disable"),
+		},
+		ClickHouse: ClickHouseConfig{
+			Host:     getEnv("CH_HOST", ""),
+			Port:     getEnv("CH_PORT", "9000"),
+			User:     getEnv("CH_USER", "default"),
+			Password: getEnv("CH_PASSWORD", ""),
+			Name:     getEnv("CH_NAME", "default"),
 		},
 		Redis: RedisConfig{
 			Host:     getEnv("REDIS_HOST", "localhost"),

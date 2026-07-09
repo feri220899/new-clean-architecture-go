@@ -43,8 +43,11 @@ Layer dalam (domain, usecase) tidak pernah bergantung pada layer luar (fiber, pg
 
 ```bash
 cp .env.example .env      # sesuaikan kredensial DB
-# jalankan migrasi (mis. dengan golang-migrate atau psql < migrations/000001_init.up.sql)
+# dependensi Go
 go mod tidy
+# jalankan migrasi bawaan (opsional, bila ingin migrasi otomatis)
+./migration help
+# jalankan server
 go run ./cmd/api
 ```
 
