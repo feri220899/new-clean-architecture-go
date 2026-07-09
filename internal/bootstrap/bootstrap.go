@@ -11,7 +11,6 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/limiter"
 	"github.com/gofiber/fiber/v2/middleware/recover"
 	"github.com/gofiber/fiber/v2/middleware/requestid"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/newapp/backend/internal/config"
 	httpDelivery "github.com/newapp/backend/internal/delivery/http"
@@ -44,11 +43,11 @@ func New() (*App, error) {
 	app := &App{Cfg: cfg}
 
 	// --- Infrastructure ---
-	dbPool, err := database.NewPostgresPool(cfg)
+	db, err := database.New(cfg)
 	if err != nil {
 		return nil, err
 	}
-	app.addCloser(dbPool.Close)
+	app.addCloser(func() { _ = db.Close() })
 
 	// Redis opsional: tanpa Redis, cache dimatikan (API tetap jalan).
 	var kvCache usecase.Cache
@@ -61,8 +60,8 @@ func New() (*App, error) {
 	}
 
 	// --- Repository (implementasi konkret dari domain interface) ---
-	userRepo := postgres.NewUserRepository(dbPool)
-	productRepo := postgres.NewProductRepository(dbPool)
+	userRepo := postgres.NewUserRepository(db)
+	productRepo := postgres.NewProductRepository(db)
 
 	// --- Usecase (business logic) ---
 	userUsecase := usecase.NewUserUsecase(userRepo, usecase.UserUsecaseConfig{
@@ -78,7 +77,7 @@ func New() (*App, error) {
 	}
 
 	// --- Fiber App ---
-	app.Fiber = buildFiber(cfg, handlers, dbPool)
+	app.Fiber = buildFiber(cfg, handlers)
 	return app, nil
 }
 
@@ -90,7 +89,7 @@ func setupLogger(cfg *config.Config) {
 	slog.SetDefault(slog.New(logHandler))
 }
 
-func buildFiber(cfg *config.Config, handlers *httpDelivery.Handlers, _ *pgxpool.Pool) *fiber.App {
+func buildFiber(cfg *config.Config, handlers *httpDelivery.Handlers) *fiber.App {
 	app := fiber.New(fiber.Config{
 		AppName:      "New Clean Architecture API",
 		BodyLimit:    1 * 1024 * 1024,

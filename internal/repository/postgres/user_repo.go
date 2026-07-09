@@ -4,25 +4,26 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/newapp/backend/internal/domain/user"
+	"github.com/newapp/backend/internal/infrastructure/database"
 )
 
 type UserRepository struct {
-	db *pgxpool.Pool
+	db *database.DB
 }
 
-// NewUserRepository mengembalikan implementasi user.Repository berbasis PostgreSQL.
-func NewUserRepository(db *pgxpool.Pool) user.Repository {
+// NewUserRepository mengembalikan implementasi user.Repository yang bekerja
+// lintas PostgreSQL & MySQL (driver ditentukan lewat DB_DRIVER).
+func NewUserRepository(db *database.DB) user.Repository {
 	return &UserRepository{db: db}
 }
 
 func (r *UserRepository) Create(ctx context.Context, u *user.User) error {
-	query := `
+	query := r.db.Rebind(`
 		INSERT INTO users (id, full_name, email, password_hash, role, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, now(), now())
-	`
-	_, err := r.db.Exec(ctx, query, u.ID, u.FullName, u.Email, u.PasswordHash, u.Role)
+		VALUES (?, ?, ?, ?, ?, now(), now())
+	`)
+	_, err := r.db.ExecContext(ctx, query, u.ID, u.FullName, u.Email, u.PasswordHash, u.Role)
 	if err != nil {
 		return fmt.Errorf("user_repo.Create: %w", err)
 	}
@@ -30,13 +31,13 @@ func (r *UserRepository) Create(ctx context.Context, u *user.User) error {
 }
 
 func (r *UserRepository) FindByID(ctx context.Context, id string) (*user.User, error) {
-	query := `SELECT id, full_name, email, password_hash, role, created_at, updated_at FROM users WHERE id = $1`
-	return r.scanOne(r.db.QueryRow(ctx, query, id))
+	query := r.db.Rebind(`SELECT id, full_name, email, password_hash, role, created_at, updated_at FROM users WHERE id = ?`)
+	return r.scanOne(r.db.QueryRowContext(ctx, query, id))
 }
 
 func (r *UserRepository) FindByEmail(ctx context.Context, email string) (*user.User, error) {
-	query := `SELECT id, full_name, email, password_hash, role, created_at, updated_at FROM users WHERE email = $1`
-	return r.scanOne(r.db.QueryRow(ctx, query, email))
+	query := r.db.Rebind(`SELECT id, full_name, email, password_hash, role, created_at, updated_at FROM users WHERE email = ?`)
+	return r.scanOne(r.db.QueryRowContext(ctx, query, email))
 }
 
 type rowScanner interface {

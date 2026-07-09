@@ -23,8 +23,9 @@ type AppConfig struct {
 	Port string
 }
 
-// DatabaseConfig konfigurasi koneksi PostgreSQL.
+// DatabaseConfig konfigurasi koneksi database (PostgreSQL atau MySQL).
 type DatabaseConfig struct {
+	Driver   string // "postgres" atau "mysql"
 	Host     string
 	Port     string
 	User     string
@@ -66,6 +67,7 @@ func Load() *Config {
 			Port: getEnv("APP_PORT", "8080"),
 		},
 		Database: DatabaseConfig{
+			Driver:   getEnv("DB_DRIVER", "postgres"),
 			Host:     getEnv("DB_HOST", "localhost"),
 			Port:     getEnv("DB_PORT", "5432"),
 			User:     getEnv("DB_USER", "app"),
