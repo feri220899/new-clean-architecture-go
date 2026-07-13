@@ -1,6 +1,10 @@
 package response
 
-import "github.com/gofiber/fiber/v2"
+import (
+	"log/slog"
+
+	"github.com/gofiber/fiber/v2"
+)
 
 // Envelope adalah format response API yang konsisten di seluruh endpoint.
 type Envelope struct {
@@ -36,14 +40,28 @@ func Success(c *fiber.Ctx, statusCode int, message string, data interface{}) err
 	})
 }
 
+// Error mengirim response gagal. Untuk 5xx, detail error dicatat ke log
+// (bukan dikirim ke client, agar informasi internal tidak bocor); untuk 4xx,
+// detail dianggap aman ditampilkan karena berasal dari kesalahan input user.
 func Error(c *fiber.Ctx, statusCode int, message string, err error) error {
-	e := ""
-	if err != nil {
-		e = err.Error()
-	}
-	return c.Status(statusCode).JSON(Envelope{
+	resp := Envelope{
 		Success: false,
 		Message: message,
-		Error:   e,
-	})
+	}
+
+	if statusCode >= 500 {
+		requestID, _ := c.Locals("requestid").(string)
+		slog.Error("request gagal",
+			"status", statusCode,
+			"message", message,
+			"error", err,
+			"method", c.Method(),
+			"path", c.Path(),
+			"request_id", requestID,
+		)
+	} else if err != nil {
+		resp.Error = err.Error()
+	}
+
+	return c.Status(statusCode).JSON(resp)
 }

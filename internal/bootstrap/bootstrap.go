@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -85,11 +86,29 @@ func New() (*App, error) {
 }
 
 func setupLogger(cfg *config.Config) {
-	var logHandler slog.Handler = slog.NewTextHandler(os.Stdout, nil)
-	if cfg.App.Env == "production" {
-		logHandler = slog.NewJSONHandler(os.Stdout, nil)
+	if cfg.App.Env != "production" {
+		logHandler := slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug})
+		slog.SetDefault(slog.New(logHandler))
+		return
 	}
-	slog.SetDefault(slog.New(logHandler))
+
+	// Production: JSON satu baris per log ke stdout, siap di-scrape
+	// Promtail/Alloy ke Loki dan di-query di Grafana (`| json`).
+	opts := &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			switch a.Key {
+			case slog.TimeKey:
+				a.Value = slog.StringValue(a.Value.Time().UTC().Format(time.RFC3339Nano))
+			case slog.LevelKey:
+				a.Value = slog.StringValue(strings.ToLower(a.Value.String()))
+			}
+			return a
+		},
+	}
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, opts)).
+		With("service", cfg.App.Name, "env", cfg.App.Env)
+	slog.SetDefault(logger)
 }
 
 func buildFiber(cfg *config.Config, handlers *httpDelivery.Handlers) *fiber.App {
@@ -109,10 +128,12 @@ func buildFiber(cfg *config.Config, handlers *httpDelivery.Handlers) *fiber.App 
 		AllowHeaders: "Origin, Content-Type, Accept, Authorization",
 		AllowMethods: "GET, POST, PUT, PATCH, DELETE, OPTIONS",
 	}))
-	app.Use(limiter.New(limiter.Config{
-		Max:        300,
-		Expiration: time.Minute,
-	}))
+	if cfg.App.RateLimitPerMinute > 0 {
+		app.Use(limiter.New(limiter.Config{
+			Max:        cfg.App.RateLimitPerMinute,
+			Expiration: time.Minute,
+		}))
+	}
 	app.Use(middleware.RequestLogger())
 
 	httpDelivery.SetupRoutes(app, handlers, cfg.JWT.Secret)

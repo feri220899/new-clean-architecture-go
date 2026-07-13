@@ -1,0 +1,39 @@
+// Tail file log aplikasi (host, di-mount ke /var/log/app) lalu kirim ke Loki.
+
+local.file_match "app" {
+	path_targets = [{
+		__path__ = "/var/log/app/*.log",
+		job      = "new-clean-architecture",
+	}]
+}
+
+loki.source.file "app" {
+	targets    = local.file_match.app.targets
+	forward_to = [loki.process.app.receiver]
+}
+
+// Angkat field JSON penting menjadi label Loki agar bisa difilter cepat
+// tanpa `| json` (level & service). Field lain tetap di body log.
+loki.process "app" {
+	stage.json {
+		expressions = {
+			level   = "level",
+			service = "service",
+		}
+	}
+
+	stage.labels {
+		values = {
+			level   = "",
+			service = "",
+		}
+	}
+
+	forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+	endpoint {
+		url = "http://loki:3100/loki/api/v1/push"
+	}
+}

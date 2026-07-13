@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,13 +20,16 @@ type ProductUsecase struct {
 	reader product.Reader // sumber baca (SQL / ClickHouse / Elasticsearch / dll)
 	writer product.Writer // sumber tulis (umumnya SQL)
 	cache  Cache          // opsional: bisa nil bila Redis tidak tersedia
+	log    *slog.Logger   // pre-scoped: otomatis membawa layer & domain di tiap log
 }
 
 func NewProductUsecase(reader product.Reader, writer product.Writer, cache Cache) *ProductUsecase {
 	return &ProductUsecase{
 		reader: reader,
 		writer: writer,
-		cache:  cache}
+		cache:  cache,
+		log:    slog.Default().With("layer", "usecase", "domain", "product"),
+	}
 }
 
 type CreateProductInput struct {
@@ -114,13 +118,14 @@ func (u *ProductUsecase) List(ctx context.Context, limit, offset int) ([]*produc
 	if offset < 0 {
 		offset = 0
 	}
-
+	u.log.Debug("list product", "limit", limit, "offset", offset)
 	useCache := u.cache != nil && offset == 0
 	if useCache {
 		if cached, err := u.cache.Get(ctx, productListCacheKey); err == nil && cached != "" {
 			var products []*product.Product
 			if json.Unmarshal([]byte(cached), &products) == nil {
 				total, _ := u.reader.Count(ctx)
+				u.log.Debug("list dilayani dari cache", "count", len(products), "total", total)
 				return products, total, nil
 			}
 		}
@@ -137,7 +142,9 @@ func (u *ProductUsecase) List(ctx context.Context, limit, offset int) ([]*produc
 
 	if useCache {
 		if raw, err := json.Marshal(products); err == nil {
-			_ = u.cache.Set(ctx, productListCacheKey, string(raw), productListCacheTTL)
+			if err := u.cache.Set(ctx, productListCacheKey, string(raw), productListCacheTTL); err != nil {
+				u.log.Warn("gagal menyimpan list ke cache", "error", err)
+			}
 		}
 	}
 	return products, total, nil

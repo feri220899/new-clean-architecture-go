@@ -20,8 +20,11 @@ type Config struct {
 
 // AppConfig konfigurasi umum aplikasi.
 type AppConfig struct {
+	Name string
 	Env  string
 	Port string
+	// RateLimitPerMinute maksimal request per menit per IP; 0 = limiter dimatikan.
+	RateLimitPerMinute int
 }
 
 // DatabaseConfig konfigurasi koneksi database (PostgreSQL atau MySQL).
@@ -74,11 +77,14 @@ func Load() *Config {
 	_ = godotenv.Load()
 
 	accessTTL, _ := strconv.Atoi(getEnv("JWT_ACCESS_MINUTES", "60"))
+	rateLimit, _ := strconv.Atoi(getEnv("RATE_LIMIT_PER_MINUTE", "300"))
 
 	return &Config{
 		App: AppConfig{
-			Env:  getEnv("APP_ENV", "development"),
-			Port: getEnv("APP_PORT", "8080"),
+			Name:               getEnv("APP_NAME", "new-clean-architecture"),
+			Env:                getEnv("APP_ENV", "development"),
+			Port:               getEnv("APP_PORT", "8080"),
+			RateLimitPerMinute: rateLimit,
 		},
 		Database: DatabaseConfig{
 			Driver:   getEnv("DB_DRIVER", "postgres"),
